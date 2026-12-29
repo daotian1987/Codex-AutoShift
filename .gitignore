@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+*.log
+*.lock
+*.json
+*.jsonl
+*.txt
+!requirements.txt
+*.lnk
+*.sqlite*
+*.toml
+.env*
+*.zip
+work/
