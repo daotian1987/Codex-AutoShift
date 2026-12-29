@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="62" viewBox="0 0 340 62">
+<rect x="1" y="1" width="338" height="60" rx="13" fill="#08674f" stroke="#28a57b"/>
+<path d="M35 18v18m-8-8 8 8 8-8M23 36v6h24v-6" stroke="#a7f8c7" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62" y="38" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-weight="bold" font-size="19" fill="white">下载 Windows 安装包</text>
+<rect x="266" y="17" width="54" height="28" rx="7" fill="#b1f4cf"/>
+<text x="293" y="36" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="bold" fill="#093f33">EXE</text>
+</svg>
