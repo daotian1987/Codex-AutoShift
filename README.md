@@ -24,21 +24,18 @@
 
 ## 使用截图
 
-<table>
-<tr>
-<th>控制中心 · 首次启动</th>
-<th>悬浮窗 · 请求完成后</th>
-</tr>
-<tr>
-<td valign="top"><img src="docs/images/control.png" width="420" alt="未开启状态的控制中心，左侧绿色按钮用于开启自动调档"></td>
-<td valign="top">
-<img src="docs/images/monitor.png" width="326" alt="完整悬浮窗示例，界面和请求原档为 High，实际档位为 Low">
-<p><strong>怎么看调档结果？</strong><br>看右侧的「实际档位」。图中请求原档为 High，服务端返回 Low。原生选择器仍可能显示 High。</p>
-<p><strong>想少占一点屏幕？</strong><br>点击右上角的「−」折叠，点击「＋」展开。拖动可调整位置。</p>
-<img src="docs/images/compact.png" width="326" alt="精简悬浮窗，显示 High 到 Low、总 Token 和缓存命中率">
-</td>
-</tr>
-</table>
+<p align="center">
+  <img src="docs/images/control.png" width="420" alt="未开启状态的控制中心，左侧绿色按钮用于开启自动调档">
+  <img src="docs/images/monitor.png" width="326" alt="完整悬浮窗示例，界面和请求原档为 High，实际档位为 Low">
+</p>
+
+**怎么看调档结果？** 在控制中心点击「开启自动调档」。请求完成后，看悬浮窗右侧的「实际档位」。图中请求原档为 High，服务端返回 Low。原生选择器仍可能显示 High。
+
+**想少占一点屏幕？** 点击悬浮窗右上角的「−」折叠，点击「＋」展开。拖动可调整位置。
+
+<p align="center">
+  <img src="docs/images/compact.png" width="326" alt="精简悬浮窗，显示 High 到 Low、总 Token 和缓存命中率">
+</p>
 
 截图来自 V7.1 界面，悬浮窗使用演示数据。缓存命中率指缓存输入 Token 占全部输入 Token 的比例。例图中的 87.50% 仅表示输入缓存占比，不能据此推算费用或订阅额度节省。
 
