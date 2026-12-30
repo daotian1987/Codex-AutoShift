@@ -3,7 +3,9 @@
 <p align="center"><strong>在 Codex 原生聊天框里自动调节推理强度，实时查看档位和 Token 用量。</strong></p>
 
 <p align="center">
-  <strong><a href="https://github.com/daotian1987/Codex-AutoShift/archive/refs/heads/main.zip">下载 V8.0.1 源码</a></strong> · Windows 10/11 x64 · Python 3.11<br>
+  <a href="https://github.com/daotian1987/Codex-AutoShift/releases/download/v8.0.1/Codex-AutoShift-8.0.1-Windows-x64-Setup.exe"><img src="docs/images/download.svg" width="340" alt="下载 V8.0.1 Windows x64 安装包"></a><br>
+  <strong><a href="https://github.com/daotian1987/Codex-AutoShift/releases/download/v8.0.1/Codex-AutoShift-8.0.1-Windows-x64-Setup.exe">直接下载 EXE</a></strong> · V8.0.1 · Windows 10/11 x64 · 9.09 MiB · 已内置 Python<br>
+  <a href="https://github.com/daotian1987/Codex-AutoShift/releases/download/v8.0.1/SHA256SUMS.txt">SHA-256 校验文件</a>　·　<a href="https://github.com/daotian1987/Codex-AutoShift/archive/refs/tags/v8.0.1.zip">下载 V8.0.1 源码</a>　·　<a href="https://github.com/daotian1987/Codex-AutoShift/releases/tag/v8.0.1">更新说明</a><br>
   <a href="#安装与试用">安装教程</a>　·　<a href="#使用截图">使用截图</a>　·　<a href="https://github.com/daotian1987/Codex-AutoShift/releases">安装包与历史版本</a>　·　<a href="https://github.com/daotian1987/Codex-AutoShift/issues/new/choose">反馈问题</a>
 </p>
 
@@ -39,13 +41,14 @@
 
 1. **检查环境。** 在 Windows 10/11 x64 上打开 Codex 桌面端，用 ChatGPT 登录并确认可以正常聊天。请先备份已有的 `config.toml`。暂不支持已设置 `model_provider` 的配置，请勿同时运行多个版本。
 2. **升级旧版。** 等待任务结束，在旧版选择「彻底停用并还原」，关闭控制面板后再升级。还原会断开已绑定的聊天，请先保存工作。首次安装可跳过此步。
-3. **运行 V8.0.1。** 下载上方源码包并完整解压，安装 64 位 Python 3.11（含 Tk、pip），双击 `setup.cmd`，完成后双击 `start.cmd`。点击「开启自动调档」。如 Codex 未加载新配置，请完全退出再重新打开。
+3. **运行 V8.0.1。** 下载上方 EXE，核对 SHA-256 后双击安装，从桌面或开始菜单打开 Codex AutoShift。点击「开启自动调档」。如 Codex 未加载新配置，请完全退出再重新打开。
 4. **验证首次调档。** 新建对话发送 `你回复ok`。等回复完成后，查看悬浮窗是否更新，以及「实际档位」是否显示 Low。再试一项复杂任务，例如 `分析两个线程按相反顺序加锁时的死锁风险`，观察档位变化。
 5. **下次开机。** 如果没有勾选登录自动重连，请先启动 AutoShift 并确认服务已连接，再向已绑定本地路由的对话发送消息。
 
 **没有看到档位变化？** 确认「自动调档」已启用，且悬浮窗时间随新请求更新。服务端未回传档位时无法确认实际档位。规则可能误判，早期测试尚未证明稳定节省 Token。
 
 - 「连接测试」和「用量对比」分别发送 **2 次**和 **10 次**真实模型请求，会消耗账号额度。需要可用的 `codex.exe` 和配置顶层的 `model` 字段。
+- 如需从源码运行，请完整解压源码包，安装 64 位 Python 3.11（含 Tk、pip），先双击 `setup.cmd`，再双击 `start.cmd`。
 - 离线测试可运行 `.venv\Scripts\python.exe -B -m unittest check_policy check_v8`。详见 [V8 使用说明](V8使用说明.txt)。
 
 ## 启用前请读
