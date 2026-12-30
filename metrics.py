@@ -12,10 +12,10 @@ def level(x):
     return x if x in LEVELS else None
 def num(x):
     return x if type(x) is int and x>=0 else None
-def event(start,old,new,phase,resp=None):
+def event(start,old,new,phase,resp=None,*,transport=None,failure=None):
     try:
         u=(resp or {}).get("usage") or {}
-        data=dict(start=start,stamp=time.time(),old=level(old),target=level(new),phase=phase,
+        data=dict(start=start,stamp=time.time(),old=level(old),target=level(new),phase=phase,transport=transport,failure=failure,
                   actual=level(((resp or {}).get("reasoning") or {}).get("effort")),
                   total=num(u.get("total_tokens")),input=num(u.get("input_tokens")),
                   cached=num((u.get("input_tokens_details") or {}).get("cached_tokens")),
@@ -29,7 +29,9 @@ def rate(d):
     n,c=d.get('input'),d.get('cached')
     if not n or c is None or not 0<=c<=n:return None
     return c*100/n
+service_v8=False
 def health():
+    global service_v8
     try:
         cfg=tomllib.loads((HOME/'config.toml').read_text(encoding='utf-8-sig'))
         if cfg.get('model_provider')!='local_effort':return False
@@ -38,7 +40,7 @@ def health():
         c=http.client.HTTPConnection('127.0.0.1',u.port,timeout=.6)
         try:
             c.request('GET',u.path+'/health')
-            resp=c.getresponse();return resp.status==204 and resp.getheader("X-Local-Effort")=="ok"
+            resp=c.getresponse();service_v8=resp.getheader("X-AutoShift-Version")=="8";return resp.status==204 and resp.getheader("X-Local-Effort")=="ok"
         finally:c.close()
     except (KeyError,ValueError,OSError,http.client.HTTPException):return False
 def latest():
@@ -54,7 +56,7 @@ def latest():
         try:t=dt.datetime.fromisoformat(l[:19]).timestamp()
         except ValueError:continue
         if msg.startswith(('Active.','Restored.')):
-            data={};since=t;v6='V6.' in msg or 'V7.' in msg
+            data={};since=t;v6='V6.' in msg or 'V7.' in msg or 'V8.' in msg
         elif msg.startswith('effort '):
             x=msg.split()
             if len(x)==4:data=dict(start=t,stamp=t,old=level(x[1]),target=level(x[3]),phase='pending')

@@ -12,7 +12,7 @@ def print(*args,**kwargs):
     builtins.print(*args,**kwargs)
     if not ("--enable" in sys.argv or "--restore" in sys.argv):return
     line=" ".join(map(str,args))
-    if not re.fullmatch(r"(?:Loopback [A-Za-z 0-9]+|Desktop [A-Za-z ]+|effort (?:low|medium|high|xhigh|max|ultra|persistent|None) -> (?:low|medium|high|xhigh|max|ultra|persistent|None)|completed effort (?:low|medium|high|xhigh|max|ultra|persistent|None) tokens (?:\d+|None) reasoning tokens (?:\d+|None)|(?:upstream HTTP|model catalog GET) \d{3}|relay received POST|relay local HTTP \d{3} [a-zA-Z ]+|relay error [A-Za-z]+|Active\..*|Restored\..*|No active test configuration\.)",line):return
+    if not re.fullmatch(r"(?:transport (?:proxy 9676|direct) (?:ready|failed [A-Za-z]+)|Loopback [A-Za-z 0-9]+|Desktop [A-Za-z ]+|effort (?:low|medium|high|xhigh|max|ultra|persistent|None) -> (?:low|medium|high|xhigh|max|ultra|persistent|None)|completed effort (?:low|medium|high|xhigh|max|ultra|persistent|None) tokens (?:\d+|None) reasoning tokens (?:\d+|None)|(?:upstream HTTP|model catalog GET) \d{3}|relay received POST|relay local HTTP \d{3} [a-zA-Z ]+|relay error [A-Za-z]+|Active\..*|Restored\..*|No active test configuration\.)",line):return
     try:
         with (ROOT/"desktop-test.txt").open("a",encoding="utf8") as log:
             log.write(time.strftime("%Y-%m-%d %H:%M:%S ")+line+"\n")
@@ -33,18 +33,62 @@ def relay_failure(server,reason):
     server.stage=reason
     print("relay",reason,flush=True)
 
-from policy import classify as choose,decide
+from policy import classify as choose,decide,bounded,preferences,LEVELS,messages
 def xmodels():
     try:
         models=json.loads((HOME/"models_cache.json").read_text(encoding="utf-8-sig"))["models"]
         return {m["slug"] for m in models if any(e["effort"]=="xhigh" for e in m.get("supported_reasoning_levels",[]))}
     except (ValueError,OSError,KeyError,TypeError):return set()
 SUPPORTED=xmodels()
-def route(body,key):
+def route(body,key,custom=False):
     old=(body.get("reasoning") or {}).get("effort")
     new=decide(body,key,old,body.get("model") in SUPPORTED)
+    if custom and old in LEVELS and messages(body):
+        new=bounded(new,body.get("model") in SUPPORTED,preferences())
     if new!=old:body["reasoning"]["effort"]=new
     return old,new
+
+def local_proxy():
+    """Only use Tyty's known HTTP CONNECT listener owned by mihomo."""
+    system=Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32"
+    def read(name,*args):
+        return subprocess.check_output([str(system/name),*args],timeout=2,
+            creationflags=subprocess.CREATE_NO_WINDOW,stderr=subprocess.DEVNULL)
+    try:
+        lines=read("netstat.exe","-ano","-p","TCP").splitlines()
+        owners={p[4] for line in lines if len(p:=line.split())==5 and
+                p[1]==b"127.0.0.1:9676" and p[2]==b"0.0.0.0:0" and p[3]==b"LISTENING"}
+        if not owners:return None
+        tasks=read("tasklist.exe","/fi","imagename eq mihomo.exe","/fo","csv","/nh")
+        if owners.intersection(re.findall(rb'"mihomo\.exe","(\d+)"',tasks,re.I)):
+            return 9676
+    except (OSError,subprocess.SubprocessError):
+        pass
+    return None
+
+def connect_upstream():
+    # No headers, body or account credentials are sent during failover.
+    ctx=ssl.create_default_context()
+    port=local_proxy()
+    for attempt in range(2):
+        if attempt:
+            time.sleep(0.5)
+            port=local_proxy()
+        for candidate in ([port,None] if port else [None]):
+            label=f"proxy {candidate}" if candidate else "direct"
+            client=http.client.HTTPSConnection("127.0.0.1" if candidate else HOST,
+                    candidate or 443,timeout=6,context=ctx)
+            try:
+                if candidate:client.set_tunnel(HOST,443)
+                client.connect()
+                client.sock.settimeout(120)
+                print("transport",label,"ready",flush=True)
+                return client,label
+            except (OSError,http.client.HTTPException) as exc:
+                client.close()
+                print("transport",label,"failed",type(exc).__name__,flush=True)
+                if attempt and not candidate:raise
+
 class Server(ThreadingHTTPServer):
     allow_reuse_address=False
     def server_bind(self):
@@ -58,7 +102,14 @@ class Relay(BaseHTTPRequestHandler):
         super().send_error(code)
     def do_GET(self):
         if self.path in (self.server.prefix+"/health","/local-effort-health"):
-            self.send_response(204);self.send_header("X-Local-Effort","ok");self.end_headers();return
+            self.send_response(204);self.send_header("X-Local-Effort","ok");self.send_header("X-AutoShift-Version","8");self.end_headers();return
+        if (self.path.partition("?")[0]==self.server.prefix+"/responses"
+                and self.headers.get("Upgrade","").lower()=="websocket"):
+            # The built-in provider probes WebSocket before falling back to SSE.
+            self.send_response(426)
+            self.send_header("Content-Length","0")
+            self.end_headers()
+            return
         # Only return the existing model list, never cache identity or headers.
         if self.path.partition("?")[0]!=self.server.prefix+"/models" or self.headers.get("Origin"):
             status,data=404,b'{}'
@@ -80,7 +131,9 @@ class Relay(BaseHTTPRequestHandler):
     def do_POST(self):
         self.server.stage="received POST"
         print("relay received POST",flush=True)
-        if self.path.partition("?")[0]!=self.server.prefix+"/responses":
+        path=self.path.partition("?")[0]
+        compact=path==self.server.prefix+"/responses/compact"
+        if not compact and path!=self.server.prefix+"/responses":
             self.server.stage="unexpected path";self.send_error(404);return
         if self.headers.get("Origin"):
             self.server.stage="browser origin denied";self.send_error(403);return
@@ -88,7 +141,7 @@ class Relay(BaseHTTPRequestHandler):
             self.server.stage="missing bearer";self.send_error(401);return
         self.server.stage="reading body"
         sent=False;started=time.time();finished=False;old=new=None
-        conn=http.client.HTTPSConnection(HOST,timeout=120,context=ssl.create_default_context())
+        conn=None;transport=None;failure="request"
         try:
             if self.headers.get("Transfer-Encoding"):
                 self.server.stage="unsupported transfer encoding";self.send_error(411);return
@@ -103,29 +156,39 @@ class Relay(BaseHTTPRequestHandler):
             elif enc!="identity":self.server.stage="unsupported content encoding";self.send_error(415);return
             self.server.stage="decoding JSON"
             body=json.loads(data)
-            direct=self.server.stable and link.mode()=="direct"
+            direct=compact or (self.server.stable and link.mode()=="direct")
             if direct:
                 old=new=(body.get("reasoning") or {}).get("effort")
             else:
-                old,new=route(body,self.headers.get("session_id") or self.headers.get("x-codex-thread-id"))
+                old,new=route(body,self.headers.get("session_id") or self.headers.get("x-codex-thread-id"),custom=self.server.stable)
             if getattr(self.server,"fixed",None):
                 new=self.server.fixed
                 body.setdefault("reasoning",{})["effort"]=new
-            if "--enable" in sys.argv:
+            if "--enable" in sys.argv and not compact:
                 import metrics
                 metrics.event(started,old,new,"pending")
-            print("effort",old,"->",new,flush=True)
+            if not compact:print("effort",old,"->",new,flush=True)
             if not self.server.stable:self.server.sent.append(new)
             headers={k:v for k,v in self.headers.items() if k.lower() not in ("host","content-length","content-encoding","transfer-encoding","connection","accept-encoding","proxy-authorization","cookie","forwarded","upgrade") and not k.lower().startswith("x-forwarded")}
             self.server.stage="connecting to official upstream"
-            conn.request("POST","/backend-api/codex/responses",data if direct else json.dumps(body,ensure_ascii=False).encode(),headers)
+            failure="network"
+            conn,transport=connect_upstream()
+            if "--enable" in sys.argv and not compact:
+                metrics.event(started,old,new,"pending",transport=transport)
+            # Never replay a POST, including a lost response or a partial stream.
+            upstream_path="/backend-api/codex/responses"+("/compact" if compact else "")
+            conn.request("POST",upstream_path,data if direct else json.dumps(body,ensure_ascii=False).encode(),headers)
             res=conn.getresponse()
+            failure="HTTP "+str(res.status) if res.status>=400 else "stream"
             self.server.stage="upstream HTTP "+str(res.status)
             print(self.server.stage,flush=True)
             self.send_response(res.status)
             for k,v in res.getheaders():
                 if k.lower() in ("content-type","retry-after","x-request-id","content-encoding") or k.lower().startswith("x-codex-"):self.send_header(k,v)
             self.end_headers();sent=True
+            if compact:
+                shutil.copyfileobj(res,self.wfile)
+                return
             if hasattr(self.server,"capture"):self.server.answer=""
             for line in res:
                 if hasattr(self.server,"capture") and line.startswith(b"data:") and b"response.output_text.delta" in line:
@@ -141,7 +204,7 @@ class Relay(BaseHTTPRequestHandler):
                     try:
                         r=json.loads(line[6:])["response"];u=r.get("usage") or {}
                         if "--enable" in sys.argv:
-                            metrics.event(started,old,new,"done",r);finished=True
+                            metrics.event(started,old,new,"done",r,transport=transport);finished=True
                         if hasattr(self.server,"capture"):self.server.capture(r)
                         print("completed effort",(r.get("reasoning") or {}).get("effort"),"tokens",u.get("total_tokens"),"reasoning tokens",(u.get("output_tokens_details") or {}).get("reasoning_tokens"),flush=True)
                     except Exception:pass
@@ -150,10 +213,10 @@ class Relay(BaseHTTPRequestHandler):
             print("relay error",type(e).__name__,flush=True);diagnostic("transport",e)
             if not sent:self.send_error(502)
         finally:
-            conn.close()
-            if "--enable" in sys.argv and not finished and new is not None:
+            if conn is not None:conn.close()
+            if "--enable" in sys.argv and not compact and not finished and new is not None:
                 import metrics
-                metrics.event(started,old,new,"error")
+                metrics.event(started,old,new,"error",transport=transport,failure=failure)
 def start(stable=False):
     try:server=Server(("127.0.0.1",link.PORT if stable else 0),Relay)
     except OSError as exc:
@@ -178,7 +241,8 @@ def test(server):
         bins=list((Path(os.environ["LOCALAPPDATA"])/"OpenAI/Codex/bin").glob("*/codex.exe"))
         cli=str(max(bins,key=lambda f:f.stat().st_mtime))
     cmd=[cli,"app-server","--stdio","--log-dir",str(Path.cwd())]
-    for k,v in {"model_provider":"local_effort","model_reasoning_effort":"medium","project_doc_max_bytes":0,"sqlite_home":str(Path.cwd()),"log_dir":str(Path.cwd()),**{"model_providers.local_effort."+k:v for k,v in fields(server).items()}}.items():
+    provider="openai" if "--builtin" in sys.argv else "local_effort"
+    for k,v in {"model_provider":provider,"openai_base_url":fields(server)["base_url"],"model_reasoning_effort":"medium","project_doc_max_bytes":0,"sqlite_home":str(Path.cwd()),"log_dir":str(Path.cwd()),**{"model_providers.local_effort."+k:v for k,v in fields(server).items()}}.items():
         cmd+=["-c",k+"="+value(v)]
     env={k:v for k,v in os.environ.items() if not k.startswith(("CODEX_","OPENAI_"))}
     env["CODEX_HOME"]=str(HOME)
@@ -233,10 +297,10 @@ def test(server):
         if "--benchmark" in sys.argv:
             from bench import benchmark
             return benchmark(server,send,wait,model,SUPPORTED)
-        send(2,"thread/start",dict(model=model,modelProvider="local_effort",ephemeral=True,sandbox="read-only",approvalPolicy="never",cwd=str(Path.cwd())))
+        send(2,"thread/start",dict(model=model,modelProvider=provider,ephemeral=True,sandbox="read-only",approvalPolicy="never",cwd=str(Path.cwd())))
         t=wait(2)
-        if t["modelProvider"]!="local_effort":raise RuntimeError("provider mismatch")
-        print("provider confirmed")
+        if t["modelProvider"]!=provider:raise RuntimeError("provider mismatch")
+        print("provider confirmed",provider)
         for i,prompt in enumerate(["你好。请只回复 OK，不使用工具。","并发死锁是本轮的测试标签。请只回复 OK，不使用工具。"],3):
             server.stage="no local request observed"
             print("starting turn",i-2,flush=True)
@@ -309,13 +373,34 @@ def preflight(srv):
     proxy=urllib.request.getproxies().get("http")
     print("Loopback HTTP proxy detected" if proxy else "Loopback HTTP proxy not detected",flush=True)
 
+def cover_existing():
+    """Add the built-in provider to this installation without editing threads."""
+    if not link.compatible():raise RuntimeError("Check local provider before migration")
+    raw=CFG.read_bytes()
+    text=raw.decode("utf-8-sig")
+    settings=tomllib.loads(text)
+    url=link.BASE+link.endpoint()
+    if "openai_base_url" in settings:
+        if settings["openai_base_url"]==url:return
+        raise RuntimeError("Custom OpenAI endpoint already configured")
+    marker='# local-effort-test-end'
+    if text.count(marker)!=1:raise RuntimeError("Missing or ambiguous AutoShift section")
+    newline="\r\n" if "\r\n" in text else "\n"
+    updated=text.replace(marker,"openai_base_url = "+value(url)+newline+marker)
+    if tomllib.loads(updated)!=dict(settings,openai_base_url=url):
+        raise RuntimeError("Unexpected configuration change")
+    after=(raw[:3] if raw.startswith(b"\xef\xbb\xbf") else b"")+updated.encode()
+    # Keep the original backup and digest. Restore removes our tagged blocks
+    # from migrated configs, preserving unrelated edits made since activation.
+    atomic(CFG,after,raw)
+
 def enable(server):
     if BACK.exists() or META.exists():raise RuntimeError("Restore previous test first")
     raw=CFG.read_bytes()
     d=tomllib.loads(raw.decode("utf-8-sig"))
-    if "model_provider" in d or "local_effort" in d.get("model_providers",{}):raise RuntimeError("Provider already configured; no change")
+    if "openai_base_url" in d or "model_provider" in d or "local_effort" in d.get("model_providers",{}):raise RuntimeError("Provider already configured; no change")
     bom=b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
-    prefix=b'# local-effort-test-start\nmodel_provider = "local_effort"\n# local-effort-test-end\n'
+    prefix=('# local-effort-test-start\nmodel_provider = "local_effort"\nopenai_base_url = '+value(fields(server)['base_url'])+'\n# local-effort-test-end\n').encode()
     suffix=("\n# local-effort-provider-start\n[model_providers.local_effort]\n"+"".join(k+" = "+value(v)+"\n" for k,v in fields(server).items())+"# local-effort-provider-end\n").encode()
     after=bom+prefix+raw[len(bom):]+suffix
     tomllib.loads(after.decode('utf-8-sig'))
@@ -332,15 +417,23 @@ def restore():
     now=CFG.read_bytes()
     if digest(now)==active:atomic(CFG,raw,now)
     elif now!=raw:
-        text=now.decode("utf8")
-        text,n=re.subn(r'(?ms)^# local-effort-test-start\r?\nmodel_provider = "local_effort"\r?\n# local-effort-test-end\r?\n','',text)
+        text=now.decode("utf-8-sig")
+        url=tomllib.loads(text.lstrip("\ufeff"))['model_providers']['local_effort']['base_url']
+        extra=r'(?:openai_base_url = '+re.escape(value(url))+r'\r?\n)?'
+        text,n=re.subn(r'(?m)^# local-effort-test-start\r?\nmodel_provider = "local_effort"\r?\n'+extra+r'# local-effort-test-end\r?\n','',text)
         text,m=re.subn(r'(?ms)^# local-effort-provider-start\r?\n\[model_providers\.local_effort\]\r?\n(?:[a-z_]+ = [^\n]*\n)+# local-effort-provider-end\r?\n','',text)
         if (n,m)!=(1,1):raise RuntimeError("Concurrent edits: restore manually from "+str(BACK))
         tomllib.loads(text.lstrip("\ufeff"))
-        atomic(CFG,text.encode(),now)
+        bom=b"\xef\xbb\xbf" if now.startswith(b"\xef\xbb\xbf") else b""
+        atomic(CFG,bom+text.encode(),now)
     META.unlink();BACK.unlink()
     print("Restored. Restart desktop client to reload settings.")
 def main():
+    if "--cover-existing" in sys.argv:
+        import metrics
+        if not metrics.health():raise RuntimeError("Local router unavailable")
+        cover_existing()
+        return
     if "--restore" in sys.argv:
         restore()
         try:env_change(True)
@@ -374,7 +467,7 @@ def main():
                 if "--login-start" in sys.argv:link.login(True)
             except Exception:
                 restore();env_change(True);raise
-        print("Active. V7.1. Stable loopback 14036. Mode "+link.mode(),flush=True)
+        print("Active. V8.0. Stable loopback 14036. Mode "+link.mode(),flush=True)
         if "--managed" not in sys.argv:
             subprocess.Popen([str(Path(sys.executable).with_name("pythonw.exe")),"-B",str(ROOT/"panel.pyw"),"--watch"],cwd=ROOT,creationflags=subprocess.CREATE_NO_WINDOW)
         while META.exists():time.sleep(.5)

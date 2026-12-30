@@ -71,3 +71,27 @@ def decide(body,key,old,allow_x):
             cache[sid]=(prev,fail,now,digest);cache.move_to_end(sid)
             while len(cache)>256:cache.popitem(last=False)
         return prev
+
+# Preferences are shared with the persistent relay. Tests and direct mode bypass them.
+import json
+from pathlib import Path
+OPTIONS=Path(__file__).with_name('autoshift-options.json')
+DEFAULTS=dict(dark=False,floating=True,strategy='标准',minimum='low',maximum='xhigh')
+STRATEGIES=('标准','轻量优先','深入优先')
+def preferences():
+    try:
+        p=json.loads(OPTIONS.read_text(encoding='utf8'))
+        if not isinstance(p,dict):raise ValueError
+        if p.get('strategy') not in STRATEGIES:raise ValueError
+        if LEVELS.index(p.get('minimum'))>LEVELS.index(p.get('maximum')):raise ValueError
+        if any(type(p.get(k)) is not bool for k in ('dark','floating')):raise ValueError
+        return {k:p[k] for k in DEFAULTS}
+    except (OSError,ValueError):return DEFAULTS.copy()
+
+def bounded(level,model_has_x,p):
+    if level not in LEVELS:return level
+    index=LEVELS.index(level)
+    if index==1:
+        index={'轻量优先':0,'标准':1,'深入优先':2}[p['strategy']]
+    return LEVELS[min(3 if model_has_x else 2,LEVELS.index(p['maximum']),
+                      max(LEVELS.index(p['minimum']),index))]

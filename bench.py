@@ -14,6 +14,13 @@ def benchmark(server,send,wait,model,supported):
     def save():
         tmp=target.with_suffix(".tmp")
         tmp.write_text(json.dumps(data,indent=2),encoding="utf8");tmp.replace(target)
+    previous=target.with_name("benchmark-last.json")
+    if target.exists():
+        try:
+            prior=target.read_bytes()
+            if json.loads(prior).get("complete") is True:
+                tmp=previous.with_suffix(".tmp");tmp.write_bytes(prior);tmp.replace(previous)
+        except (ValueError,AttributeError):pass
     save()
     totals={m:[0,0,0,0] for m in ("low","high","auto")}
     for j,(label,prompt,answer) in enumerate(cases):
